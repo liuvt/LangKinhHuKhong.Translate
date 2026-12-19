@@ -1,0 +1,18 @@
+# Build results & IDE caches
+[Bb]in/
+[Oo]bj/
+.vs/
+.vscode/
+TestResults/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Local runtime outputs & chapter caches
+output/
+
+# Secret configuration files containing API Keys
+appsettings.json
+appsettings.*.json
+!appsettings.example.json
