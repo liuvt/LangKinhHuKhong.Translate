@@ -6,16 +6,16 @@ using LangKinhHuKhong.Desktop.Engine.Models;
 namespace LangKinhHuKhong.Desktop.Engine.PostProcessing;
 
 /// <summary>
-/// Chuẩn hóa văn bản truyện chữ văn học Tiếng Việt (100% thuần truyện đọc, không chứa bất kỳ can thiệp TTS nào):
-/// - Giữ trọn độ dài đoạn văn tiểu thuyết, dấu chấm lửng văn học `…` chuẩn mực và từ viết tắt gốc tự nhiên.
-/// - Áp khóa tên bộ Cao Dương (chỉ khi chọn Series = CaoDuong) và khóa các chữ tác giả viết nhầm từ Sổ Nhân Vật.
-/// - Việt hóa các ký hiệu phản ứng rỗng kiểu truyện mạng Trung Quốc (`“???”`, `“……”`) nếu còn sót.
+/// Chuẩn hóa văn bản truyện Tiếng Việt theo ngữ cảnh đọc & TTS mượt mà:
+/// 1. 100% Tiếng Việt — Quét thế toàn bộ tên riêng Hán tự từ Sổ Nhân Vật & triệt tiêu mọi chữ Trung Quốc sót lại.
+/// 2. Tuyệt đối KHÔNG để dấu ba chấm (`...`, `..`, `. . .`, `…`) hoặc dấu `*` Markdown làm vấp nhịp đọc TTS.
+/// 3. Tự động biến các dấu phân cảnh câm (`***`, `* * *`, `~~~`) thành câu dẫn chuyển mạch tự nhiên ("Một lúc sau.", "Không lâu sau đó.").
 /// </summary>
 public static partial class NovelTextNormalizer
 {
     private static readonly (Regex Pattern, string Replacement)[] CaoDuongHardLocks =
     [
-        (new Regex(@"迦\s*葉|\bCa\s+Diệp\b|\bCa\s+Diếp\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "Già Diệp"),
+        (new Regex(@"迦\s*葉|迦\s*叶|\bCa\s+Diệp\b|\bCa\s+Diếp\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "Già Diệp"),
         (new Regex(@"大\s*燕|\bĐại\s+Yên\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "Đại Yến"),
         (new Regex(@"尺\s*破\s*天|\bXích\s+Phá\s+Thiên\b|\bThước\s+Phá\s+Thiên\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "Thức Phá Thiên"),
         (new Regex(@"\bYên\s+Vô\s+Song\b", RegexOptions.IgnoreCase | RegexOptions.Compiled), "Yến Vô Song"),
@@ -27,16 +27,45 @@ public static partial class NovelTextNormalizer
         (new Regex(@"高\s*陽|高\s*阳", RegexOptions.Compiled), "Cao Dương")
     ];
 
+    private static readonly string[] BuiltInTransitionOpeners =
+    [
+        "Một lúc sau", "Không lâu sau", "Chẳng bao lâu", "Cùng lúc", "Tại một", "Trong khi đó", "Sáng hôm sau", "Đêm hôm đó", "Hôm sau"
+    ];
+
     [GeneratedRegex(@"\bthì\s+củng\s+đang\s+trên\s+đường\b", RegexOptions.IgnoreCase)]
     private static partial Regex MisspelledCungPatternRegex();
 
-    [GeneratedRegex(@"[“""「]\s*(?<sym>[\?\!？！…\.]{1,})\s*[”""」]")]
+    [GeneratedRegex(@"[“""「『]\s*(?<sym>[\?\!？！…\.]{1,})\s*[”""」』]")]
     private static partial Regex EmptyQuotedReactionRegex();
 
-    [GeneratedRegex(@"(?:…{2,}|．．．|\.\s+\.\s+\.|\.{3,})")]
-    private static partial Regex MessyEllipsisRegex();
+    [GeneratedRegex(@"^(?:\*\s*\*\s*\*+|-{3,}|~{3,}|={3,}|[…\.]{3,}|✦+|❖+)$")]
+    private static partial Regex SilentSceneDividerLineRegex();
 
-    public static string ApplyGlossaryAndStyleLocks(string text, SeriesProfile series, out int autoReplacements)
+    // Bắt dấu ba chấm nằm kẹp giữa 2 từ (ngập ngừng: "Đợi... đợi đã" hoặc "Ngươi… ngươi")
+    [GeneratedRegex(@"(?<w1>[\p{L}\p{N}])\s*(?:…+|．．．|⋯+|(?:\.\s*){2,})\s*(?<w2>[\p{L}\p{N}])")]
+    private static partial Regex MidSentenceEllipsisRegex();
+
+    // Bắt mọi loại dấu ba chấm / lửng còn lại ở cuối câu hoặc trước dấu đóng ngoặc kép
+    [GeneratedRegex(@"(?:…+|．．．|⋯+|\.\s+\.\s+\.|\.{2,})")]
+    private static partial Regex AnyRemainingEllipsisRegex();
+
+    // Bắt ký tự Hán tự CJK (Unified Ideographs + Extension A)
+    [GeneratedRegex(@"[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]+")]
+    private static partial Regex CjkCharactersRegex();
+
+    // Gỡ dấu sao bọc in đậm / in nghiêng Markdown trong dòng truyện (*Lời tựa...* hoặc **nhấn mạnh**)
+    [GeneratedRegex(@"\*{1,3}([^\*]+)\*{1,3}")]
+    private static partial Regex MarkdownAsteriskWrapRegex();
+
+    public static bool ContainsResidualChinese(string? text)
+        => !string.IsNullOrWhiteSpace(text) && CjkCharactersRegex().IsMatch(text);
+
+    public static string ApplyGlossaryAndStyleLocks(
+        string text,
+        SeriesProfile series,
+        out int autoReplacements,
+        bool enforceZeroEllipsis = false,
+        bool stripResidualChinese = false)
     {
         autoReplacements = 0;
         if (string.IsNullOrWhiteSpace(text))
@@ -64,6 +93,17 @@ public static partial class NovelTextNormalizer
             result = MisspelledCungPatternRegex().Replace(result, "thì cũng đang trên đường");
         }
 
+        if (enforceZeroEllipsis)
+        {
+            result = EliminateEllipsesForTtsContext(result, ref autoReplacements);
+        }
+
+        if (stripResidualChinese && CjkCharactersRegex().IsMatch(result))
+        {
+            autoReplacements += CjkCharactersRegex().Count(result);
+            result = StripResidualChineseCharacters(result);
+        }
+
         return result;
     }
 
@@ -71,40 +111,60 @@ public static partial class NovelTextNormalizer
         IEnumerable<string> rawParagraphs,
         SeriesProfile series,
         CharacterRegistryStore? characterStore,
-        out int totalFixes)
+        out int totalFixes,
+        bool stripResidualChinese = false)
     {
         int fixes = 0;
-        var output = new List<string>();
+        var rawList = rawParagraphs.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList();
+        var output = new List<string>(rawList.Count);
 
-        var typoCnToVi = new List<(string TypoCn, string LockedVi)>();
-        if (characterStore is not null)
+        // Bảng ánh xạ chữ Hán -> tên Việt từ Sổ Nhân Vật (ưu tiên chuỗi dài trước để không cắt nhầm tên 3 chữ)
+        var cnToViMap = BuildKnownChineseToVietnamesePairs(characterStore);
+
+        for (int idx = 0; idx < rawList.Count; idx++)
         {
-            foreach (var item in characterStore.GetRankedCharacters())
+            var raw = rawList[idx];
+
+            // 1. Tự động biến dòng phân cảnh câm (***, ---, ......) thành câu dẫn chuyển mạch TTS mượt mà
+            if (SilentSceneDividerLineRegex().IsMatch(raw))
             {
-                foreach (var v in item.AuthorTypoVariantsCn.Where(x => x.Length >= 2))
-                    typoCnToVi.Add((v, item.LockedVi));
-            }
-        }
+                string nextLine = idx + 1 < rawList.Count ? rawList[idx + 1] : string.Empty;
+                bool nextAlreadyHasTransition = BuiltInTransitionOpeners.Any(op =>
+                    nextLine.TrimStart('“', '"', '*', ' ').StartsWith(op, StringComparison.OrdinalIgnoreCase));
 
-        foreach (var raw in rawParagraphs)
-        {
-            if (string.IsNullOrWhiteSpace(raw))
+                if (!nextAlreadyHasTransition && output.Count > 0)
+                {
+                    output.Add("Một lúc sau.");
+                    fixes++;
+                }
                 continue;
+            }
 
-            var line = ApplyGlossaryAndStyleLocks(raw.Trim(), series, out int lockFixes);
+            var line = ApplyGlossaryAndStyleLocks(raw, series, out int lockFixes);
             fixes += lockFixes;
 
-            // Nếu còn chữ Hán biến thể viết nhầm sót lại trong bản Việt, thay bằng tên Việt chuẩn của nhân vật gốc
-            foreach (var (typoCn, lockedVi) in typoCnToVi)
+            // 2. Thay thế toàn bộ tên riêng tiếng Trung & biến thể viết nhầm có trong Sổ Nhân Vật sang Tiếng Việt
+            foreach (var (cnTerm, lockedVi) in cnToViMap)
             {
-                if (line.Contains(typoCn, StringComparison.Ordinal))
+                if (line.Contains(cnTerm, StringComparison.Ordinal))
                 {
-                    line = line.Replace(typoCn, lockedVi, StringComparison.Ordinal);
+                    line = line.Replace(cnTerm, lockedVi, StringComparison.Ordinal);
                     fixes++;
                 }
             }
 
-            // Việt hóa phản ứng ngoặc kép rỗng kiểu truyện mạng Trung Quốc nếu AI chưa chuyển hết
+            // 3. Gỡ bỏ dấu sao Markdown (*Lời tựa...*, **nhấn mạnh**) để máy đọc TTS không đọc ký tự sao
+            if (line.Contains('*'))
+            {
+                var unwrapped = MarkdownAsteriskWrapRegex().Replace(line, "$1").Replace("*", "");
+                if (unwrapped != line)
+                {
+                    line = unwrapped;
+                    fixes++;
+                }
+            }
+
+            // 4. Việt hóa phản ứng ngoặc kép rỗng kiểu truyện mạng Trung Quốc ("???", "......")
             line = EmptyQuotedReactionRegex().Replace(line, m =>
             {
                 var sym = m.Groups["sym"].Value;
@@ -118,20 +178,117 @@ public static partial class NovelTextNormalizer
                     fixes++;
                     return "Nhất thời im lặng không nói nên lời.";
                 }
-                return m.Value;
+                return string.Empty;
             });
 
-            // Chuẩn hóa dấu câu chữ Hán về dấu câu văn học Việt và gom `......` thành dấu lửng văn học chuẩn `…`
-            line = line.Replace('。', '.').Replace('，', ',').Replace('？', '?').Replace('！', '!').Replace('、', ',');
-            line = MessyEllipsisRegex().Replace(line, "…");
-            line = Regex.Replace(line, @"\s{2,}", " ").Trim();
+            // 5. Chuẩn hóa toàn bộ dấu câu Trung Quốc sang dấu câu Tiếng Việt
+            line = NormalizeChinesePunctuation(line);
 
-            if (!string.IsNullOrWhiteSpace(line))
+            // 6. Xóa triệt để 100% dấu "..." và "…" theo chuẩn TTS ngữ cảnh
+            line = EliminateEllipsesForTtsContext(line, ref fixes);
+
+            // 7. Nếu được yêu cầu chốt chặn cuối, dọn sạch 100% chữ Hán lẻ còn sót
+            if (stripResidualChinese && CjkCharactersRegex().IsMatch(line))
+            {
+                fixes += CjkCharactersRegex().Count(line);
+                line = StripResidualChineseCharacters(line);
+            }
+
+            line = Regex.Replace(line, @"\s{2,}", " ").Trim();
+            if (!string.IsNullOrWhiteSpace(line) && ! Regex.IsMatch(line, @"^[\p{P}\s]+$"))
                 output.Add(line);
         }
 
         totalFixes = fixes;
         return output;
+    }
+
+    public static string StripResidualChineseCharacters(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return string.Empty;
+
+        var cleaned = NormalizeChinesePunctuation(text);
+        // Xóa ngoặc đơn chứa toàn chữ Hán chú thích kiểu "Hạ Phồn Tinh (夏繁星)" -> "Hạ Phồn Tinh"
+        cleaned = Regex.Replace(cleaned, @"\(\s*[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\s,]+\s*\)", "");
+        cleaned = CjkCharactersRegex().Replace(cleaned, " ");
+        cleaned = Regex.Replace(cleaned, @"\s+([,\.\!\?\:\;”""\)])", "$1");
+        cleaned = Regex.Replace(cleaned, @"([“""\(])\s+", "$1");
+        cleaned = Regex.Replace(cleaned, @"\s{2,}", " ").Trim();
+        return cleaned;
+    }
+
+    private static string NormalizeChinesePunctuation(string line)
+    {
+        return line
+            .Replace('。', '.')
+            .Replace('，', ',')
+            .Replace('？', '?')
+            .Replace('！', '!')
+            .Replace('、', ',')
+            .Replace('：', ':')
+            .Replace('；', ';')
+            .Replace('（', '(')
+            .Replace('）', ')')
+            .Replace('「', '“')
+            .Replace('」', '”')
+            .Replace('『', '“')
+            .Replace('』', '”')
+            .Replace("【", "(")
+            .Replace("】", ")");
+    }
+
+    private static string EliminateEllipsesForTtsContext(string line, ref int fixes)
+    {
+        if (!line.Contains('.') && !line.Contains('…') && !line.Contains('⋯') && !line.Contains('．'))
+            return line;
+
+        string current = line;
+
+        // Giữa câu: nếu từ trước và từ sau giống nhau ("Ngươi… ngươi" -> "Ngươi, ngươi"), hoặc khác nhau ("Đợi… chậm một chút" -> "Đợi, chậm một chút")
+        if (MidSentenceEllipsisRegex().IsMatch(current))
+        {
+            current = MidSentenceEllipsisRegex().Replace(current, "${w1}, ${w2}");
+            fixes++;
+        }
+
+        // Mọi dấu `...`, `..`, `. . .`, `…` còn lại ở cuối câu / trước đóng ngoặc -> chuyển thành dấu chấm đơn `.` (hoặc giữ `?` / `!` nếu đứng liền sau `?...` / `!...`)
+        if (AnyRemainingEllipsisRegex().IsMatch(current))
+        {
+            current = Regex.Replace(current, @"([\?\!])\s*(?:…+|．．．|⋯+|\.\s+\.\s+\.|\.{2,})", "$1");
+            current = AnyRemainingEllipsisRegex().Replace(current, ".");
+            current = current.Replace(",.", ".").Replace(":.", ":").Replace(";.", ".");
+            current = Regex.Replace(current, @"\.{2,}", ".");
+            fixes++;
+        }
+
+        // Rút gọn chuỗi "???" hoặc "!!!" thành dấu đơn chuẩn TTS
+        current = Regex.Replace(current, @"\?{2,}", "?");
+        current = Regex.Replace(current, @"\!{2,}", "!");
+        current = Regex.Replace(current, @"[\?\!]{2,}", "?!");
+
+        return current;
+    }
+
+    private static List<(string Cn, string Vi)> BuildKnownChineseToVietnamesePairs(CharacterRegistryStore? characterStore)
+    {
+        var dict = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (characterStore is not null)
+        {
+            foreach (var item in characterStore.GetRankedCharacters())
+            {
+                if (!string.IsNullOrWhiteSpace(item.SourceCn) && !string.IsNullOrWhiteSpace(item.LockedVi))
+                    dict[item.SourceCn] = item.LockedVi;
+
+                foreach (var v in item.AuthorTypoVariantsCn.Where(x => !string.IsNullOrWhiteSpace(x)))
+                    dict[v] = item.LockedVi;
+            }
+        }
+
+        return dict
+            .OrderByDescending(kv => kv.Key.Length)
+            .Select(kv => (kv.Key, kv.Value))
+            .ToList();
     }
 }
 
@@ -214,9 +371,12 @@ public static partial class StoryContinuityInspector
             var lockedPairs = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var chItem in characterStore.GetRankedCharacters().Where(c => !c.IsSuspectAuthorTypo && c.SourceCn.Length >= 2))
             {
-                lockedPairs[chItem.SourceCn] = chItem.LockedVi;
+                if (!CharacterRegistryStore.TrySanitizeCharacterName(chItem.LockedVi, null, out var cleanVi, out _))
+                    continue;
+
+                lockedPairs[chItem.SourceCn] = cleanVi;
                 foreach (var typoVar in chItem.AuthorTypoVariantsCn.Where(v => v.Length >= 2))
-                    lockedPairs[typoVar] = chItem.LockedVi;
+                    lockedPairs[typoVar] = cleanVi;
             }
 
             foreach (var (cnKey, lockedVi) in lockedPairs)
@@ -250,18 +410,17 @@ public static partial class StoryContinuityInspector
         int viChars = ChapterWorkspaceStore.CalculateTranslatedViChars(currentTranslated);
         if (ChapterWorkspaceStore.IsSuspectIncompleteTranslation(currentSource.CleanedBody.Length, viChars))
         {
-            warnings.Add($"Độ dài bản dịch thấp bất thường ({viChars:N0} ký tự Việt / {currentSource.CleanedBody.Length:N0} chữ Hán) — nguy cơ thiếu đoạn gây đứt mạch!");
+            warnings.Add($"Nghi vấn dịch thiếu nội dung ({viChars:N0} ký tự Việt / {currentSource.CleanedBody.Length:N0} chữ Trung gốc).");
         }
 
-        string badge = warnings.Count > 0
-            ? $"⚠️ Cảnh báo mạch ({warnings.Count})"
-            : prevTranslated is not null && nextTranslated is not null
-                ? $"✅ Khớp mạch 2 đầu (Ch.{prevTranslated.ChapterNumber?.ToString() ?? "Trước"} ↔ Ch.{nextTranslated.ChapterNumber?.ToString() ?? "Sau"})"
-                : prevTranslated is not null
-                    ? $"✅ Nối mạch chuẩn từ Ch.{prevTranslated.ChapterNumber?.ToString() ?? "Trước"}"
-                    : nextTranslated is not null
-                        ? $"✅ Khớp mốc mở Ch.{nextTranslated.ChapterNumber?.ToString() ?? "Sau"}"
-                        : "✅ Mạch độc lập sạch";
+        if (NovelTextNormalizer.ContainsResidualChinese(fullCurrentText) || NovelTextNormalizer.ContainsResidualChinese(currentTranslated.ChapterTitleVi))
+        {
+            warnings.Add("Còn sót ký tự chữ Hán trong chương này, cần dịch lại sạch 100% sang Tiếng Việt.");
+        }
+
+        string badge = warnings.Count == 0
+            ? $"✅ Khớp mạch ({(prevTranslated is not null ? "N-1" : "Đầu")}↔{(nextTranslated is not null ? "N+1" : "Cuối")})"
+            : $"⚠️ Cảnh báo mạch ({warnings.Count})";
 
         return new ContinuityAuditResult
         {
@@ -276,7 +435,9 @@ public static partial class StoryContinuityInspector
         foreach (var p in paragraphs)
         {
             foreach (Match m in DialogueSpanRegex().Matches(p))
-                sb.Append(' ').Append(m.Groups[1].Value);
+            {
+                sb.Append(m.Groups[1].Value).Append(' ');
+            }
         }
         return sb.ToString();
     }
@@ -336,8 +497,11 @@ public static partial class StoryContinuityInspector
 
 public static partial class NovelQaValidator
 {
-    [GeneratedRegex(@"[\u4E00-\u9FFF]")]
+    [GeneratedRegex(@"[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]")]
     private static partial Regex RemainingCjkRegex();
+
+    [GeneratedRegex(@"(?:…|⋯|\.{3,}|\.\s+\.\s+\.)")]
+    private static partial Regex ForbiddenEllipsisRegex();
 
     public static void ValidateFinalNovelOutput(string finalNovelMarkdown, SeriesProfile series, QaReport report)
     {
@@ -346,10 +510,22 @@ public static partial class NovelQaValidator
         {
             report.Issues.Add(new QaIssue
             {
-                Severity = QaSeverity.Warning,
+                Severity = QaSeverity.Error,
                 RuleCode = "REMAINING_CJK",
-                Message = $"Còn sót {cjkHits} ký tự chữ Hán chưa dịch trong bản truyện Tiếng Việt.",
+                Message = $"Phát hiện {cjkHits} ký tự tiếng Trung chưa được xóa/dịch trong bản xuất Tiếng Việt!",
                 AffectedCount = cjkHits
+            });
+        }
+
+        int ellipsisHits = ForbiddenEllipsisRegex().Count(finalNovelMarkdown);
+        if (ellipsisHits > 0)
+        {
+            report.Issues.Add(new QaIssue
+            {
+                Severity = QaSeverity.Error,
+                RuleCode = "FORBIDDEN_TTS_ELLIPSIS",
+                Message = $"Phát hiện {ellipsisHits} dấu ba chấm ('...' hoặc '…') gây ảnh hưởng đọc TTS!",
+                AffectedCount = ellipsisHits
             });
         }
 

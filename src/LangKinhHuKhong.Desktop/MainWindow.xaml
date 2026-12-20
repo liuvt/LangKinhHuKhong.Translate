@@ -187,8 +187,8 @@
                             </DockPanel>
                         </Border>
 
-                        <!-- Chapter Range Filter -->
-                        <Grid Margin="0,0,0,6">
+                        <!-- Chapter Range & Targeted Chapters Spec -->
+                        <Grid Margin="0,0,0,5">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="82"/>
                                 <ColumnDefinition Width="*"/>
@@ -205,13 +205,31 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="82"/>
                                 <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="62"/>
-                                <ColumnDefinition Width="66"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="Bộ truyện:" Foreground="#CBD5E1" VerticalAlignment="Center" FontSize="12"/>
-                            <ComboBox Grid.Column="1" ItemsSource="{Binding AvailableSeries}" SelectedItem="{Binding SelectedSeries}" Padding="6,3"/>
-                            <TextBlock Grid.Column="2" Text="  Chunk:" Foreground="#CBD5E1" VerticalAlignment="Center" FontSize="12"/>
-                            <TextBox Grid.Column="3" Text="{Binding MaxCharsPerChunk}" Style="{StaticResource StudioTextBoxStyle}"/>
+                            <TextBlock Text="Các chương:" ToolTip="Nhập các chương cần dịch hoặc dịch lại, ví dụ: #4, #8, #9-#15, #50"
+                                       Foreground="#34D399" FontWeight="Bold" VerticalAlignment="Center" FontSize="12"/>
+                            <TextBox Grid.Column="1" Text="{Binding TargetChaptersInput, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Ví dụ: #4, #8, #9-#15, #50 (Để trống nếu muốn dịch toàn bộ)"
+                                     Style="{StaticResource StudioTextBoxStyle}"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="72"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="68"/>
+                                <ColumnDefinition Width="46"/>
+                                <ColumnDefinition Width="52"/>
+                                <ColumnDefinition Width="58"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Bộ truyện:" Foreground="#CBD5E1" VerticalAlignment="Center" FontSize="11.5"/>
+                            <ComboBox Grid.Column="1" ItemsSource="{Binding AvailableSeries}" SelectedItem="{Binding SelectedSeries}" Padding="5,3"/>
+                            <TextBlock Grid.Column="2" Text="  Gộp Ch/Req:" ToolTip="Số chương gộp vào 1 lượt gọi Gemini (Gộp 3-4 chương/request giúp tăng gấp 6-8 lần số chương dịch được mỗi ngày trên cùng 1 Key!)"
+                                       Foreground="#34D399" FontWeight="Bold" VerticalAlignment="Center" FontSize="11"/>
+                            <ComboBox Grid.Column="3" ItemsSource="{Binding AvailableChaptersPerRequest}" SelectedItem="{Binding ChaptersPerRequest}" Padding="5,3"/>
+                            <TextBlock Grid.Column="4" Text="  Chunk:" ToolTip="Số chữ Hán tối đa trên 1 phần (5500 giúp không bao giờ cắt đôi 1 chương tốn gấp đôi RPD)"
+                                       Foreground="#CBD5E1" VerticalAlignment="Center" FontSize="11.5"/>
+                            <TextBox Grid.Column="5" Text="{Binding MaxCharsPerChunk}" Style="{StaticResource StudioTextBoxStyle}" Padding="5,4"/>
                         </Grid>
 
                         <Grid Margin="0,0,0,5">
@@ -219,10 +237,15 @@
                                 <ColumnDefinition Width="82"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="File DNA:" Foreground="#CBD5E1" VerticalAlignment="Center" FontSize="12"/>
-                            <TextBox Grid.Column="1" Text="{Binding DnaFilePath}" Style="{StaticResource StudioTextBoxStyle}"/>
-                            <Button Grid.Column="2" Content="..." Click="BtnBrowseDna_Click" Style="{StaticResource StudioButtonStyle}" Margin="4,0,0,0" Padding="8,4"/>
+                            <TextBlock Text="Style truyện:" ToolTip="Phong cách đầu vào DNA + kho câu thoại hay &amp; Trending MXH Việt Nam. Tự phân tích chương đầu &amp; tự cập nhật ngay trên file này (không sinh file phụ)"
+                                       Foreground="#FBBF24" FontWeight="Bold" VerticalAlignment="Center" FontSize="12"/>
+                            <TextBox Grid.Column="1" Text="{Binding DnaFilePath}"
+                                     ToolTip="File Style DNA duy nhất của truyện (Tự phân tích chương đầu, khóa phong cách, cập nhật thoại hay &amp; chuẩn TTS không dấu ...)"
+                                     Style="{StaticResource StudioTextBoxStyle}"/>
+                            <Button Grid.Column="2" Content="..." ToolTip="Chọn hoặc tạo file Style truyện (.md)" Click="BtnBrowseDna_Click" Style="{StaticResource StudioButtonStyle}" Margin="4,0,0,0" Padding="8,4"/>
+                            <Button Grid.Column="3" Content="📂" ToolTip="Mở xem / sửa trực tiếp file Style truyện &amp; kho thoại Trending" Command="{Binding OpenStyleDnaFileCommand}" Style="{StaticResource StudioButtonStyle}" Background="#B45309" Margin="4,0,0,0" Padding="8,4"/>
                         </Grid>
 
                         <Grid Margin="0,0,0,5">
@@ -256,8 +279,10 @@
                             <TextBox Grid.Column="1" Text="{Binding NovelOutputName}" Style="{StaticResource StudioTextBoxStyle}"/>
                         </Grid>
 
+                        <CheckBox IsChecked="{Binding AutoCascadeSiblingModelsOnSameKey}" Foreground="#38BDF8" FontWeight="SemiBold"
+                                  Content="🔄 Tự xoay tiếp bể RPD Flash-Lite &amp; Gemma 31B trên cùng Key Gemini"/>
                         <CheckBox IsChecked="{Binding UseCompactDnaKernel}" Foreground="#34D399" FontWeight="SemiBold"
-                                  Content="🚀 Hạt nhân nén DNA Văn Học (Chống lỗi Groq 413 &amp; x5 quota Free)"/>
+                                  Content="🚀 Hạt nhân nén DNA Văn Học &amp; Gộp Đa Chương (Nhân x6–x8 RPD)"/>
                         <CheckBox IsChecked="{Binding UseLightweightTagMode}" Foreground="#34D399" FontWeight="SemiBold"
                                   Content="⚡ Nén ~30% Output Token &amp; nối mượt chuyển mạch văn phong"/>
                         <CheckBox IsChecked="{Binding EnableLivingMemory}" Foreground="#93C5FD" FontWeight="SemiBold"
@@ -314,24 +339,55 @@
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
 
-                                <WrapPanel Grid.Row="0" Margin="0,0,0,6">
-                                    <Button Content="▶️ Dịch bù Chương Lỗi &amp; Lưu tạm (Giữ phần đã xong)"
-                                            Command="{Binding ResumeFailedAndPartialCommand}"
+                                <Grid Grid.Row="0" Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*" MinWidth="170"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <Button Grid.Column="0" Content="🔁 Dịch lại (Theo chương đã tick hoặc danh sách nhập)"
+                                            ToolTip="Xóa bản dịch cũ tại vị trí các chương đã tick hoặc danh sách chương đã nhập, dịch mới hoàn toàn và tự động nối liền mạch với chương trước (N-1) &amp; chương sau (N+1)"
+                                            Command="{Binding RetranslateCommand}"
                                             Style="{StaticResource StudioButtonStyle}" Background="#D97706" BorderBrush="#F59E0B"
-                                            Padding="11,6" Margin="0,0,6,4"/>
-                                    <Button Content="🔁 Dịch lại MỚI chương tích chọn (Nối mạch N-1 &amp; N+1)"
-                                            Command="{Binding RetranslateSelectedChaptersCommand}"
-                                            Style="{StaticResource StudioButtonStyle}" Background="#0284C7" BorderBrush="#38BDF8"
-                                            Padding="11,6" Margin="0,0,6,4"/>
-                                    <Button Content="🔗 Quét Kiểm Tra Mạch Truyện"
-                                            Command="{Binding AuditAllContinuityCommand}"
-                                            Style="{StaticResource StudioButtonStyle}" Background="#4F46E5"
-                                            Padding="11,6" Margin="0,0,6,4"/>
-                                    <Button Content="☑️ Chọn hết đang lọc" Command="{Binding SelectFilteredChaptersCommand}"
-                                            Style="{StaticResource StudioButtonStyle}" Padding="9,6" Margin="0,0,5,4"/>
-                                    <Button Content="⬜ Bỏ chọn" Command="{Binding UnselectAllChaptersCommand}"
-                                            Style="{StaticResource StudioButtonStyle}" Padding="9,6" Margin="0,0,0,4"/>
-                                </WrapPanel>
+                                            Padding="12,6" Margin="0,0,10,0"/>
+
+                                    <TextBlock Grid.Column="1" Text="Các chương cần dịch:" Foreground="#34D399" FontWeight="Bold"
+                                               VerticalAlignment="Center" Margin="0,0,6,0" FontSize="12"/>
+
+                                    <Grid Grid.Column="2" Margin="0,0,10,0">
+                                        <TextBox x:Name="TxtTargetChapters"
+                                                 Text="{Binding TargetChaptersInput, UpdateSourceTrigger=PropertyChanged}"
+                                                 ToolTip="Nhập danh sách hoặc khoảng chương cần dịch / dịch lại. Ví dụ: #4, #8, #9-#15, #50"
+                                                 Style="{StaticResource StudioTextBoxStyle}"/>
+                                        <TextBlock Text="VD: #4, #8, #9-#15, #50"
+                                                   Foreground="#64748B" FontSize="12" IsHitTestVisible="False"
+                                                   VerticalAlignment="Center" Margin="10,0,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Text, ElementName=TxtTargetChapters}" Value="">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+
+                                    <StackPanel Grid.Column="3" Orientation="Horizontal">
+                                        <Button Content="🔗 Quét Kiểm Tra Mạch Truyện"
+                                                Command="{Binding AuditAllContinuityCommand}"
+                                                Style="{StaticResource StudioButtonStyle}" Background="#4F46E5"
+                                                Padding="11,6" Margin="0,0,6,0"/>
+                                        <Button Content="☑️ Chọn hết đang lọc" Command="{Binding SelectFilteredChaptersCommand}"
+                                                Style="{StaticResource StudioButtonStyle}" Padding="9,6" Margin="0,0,5,0"/>
+                                        <Button Content="⬜ Bỏ chọn" Command="{Binding UnselectAllChaptersCommand}"
+                                                Style="{StaticResource StudioButtonStyle}" Padding="9,6"/>
+                                    </StackPanel>
+                                </Grid>
 
                                 <Grid Grid.Row="1">
                                     <Grid.ColumnDefinitions>
@@ -589,18 +645,24 @@
                                     </Grid.RowDefinitions>
 
                                     <DockPanel Grid.Row="0" Margin="0,0,0,4">
-                                        <TextBlock Text="Cấu Hình Dàn 5–10 Tài Khoản Trên Mỗi Model"
-                                                   Foreground="#F8FAFC" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"/>
-                                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
+                                        <TextBlock Text="Cấu Hình Dàn 5–10 Tài Khoản &amp; Đa Bể Quota"
+                                                   Foreground="#F8FAFC" FontWeight="Bold" FontSize="13.5" VerticalAlignment="Center"/>
+                                        <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
+                                            <Button Content="⚡ Chỉ bật Gemini + NVIDIA" ToolTip="Tắt ngay OpenRouter / Groq / DeepSeek lỗi và bật chế độ gộp 3 chương/request cho Gemini"
+                                                    Command="{Binding FocusHighQualityProvidersCommand}"
+                                                    Style="{StaticResource StudioButtonStyle}" Background="#059669" Padding="8,4" Margin="0,0,5,0" FontSize="11"/>
+                                            <Button Content="+ Nhánh Gemini cùng Key" ToolTip="Nhân bản thêm bể RPD độc lập (gemini-3.5-flash-lite / gemma-4-31b-it) dùng chung dàn Key Gemini"
+                                                    Command="{Binding CloneGeminiSiblingSlotCommand}"
+                                                    Style="{StaticResource StudioButtonStyle}" Background="#4F46E5" Padding="8,4" Margin="0,0,5,0" FontSize="11"/>
                                             <Button Content="↺ Mặc định" Command="{Binding ResetDefaultPoolCommand}"
-                                                    Style="{StaticResource StudioButtonStyle}" Padding="8,4" Margin="0,0,6,0" FontSize="11.5"/>
+                                                    Style="{StaticResource StudioButtonStyle}" Padding="8,4" Margin="0,0,5,0" FontSize="11"/>
                                             <Button Content="💾 Lưu Dàn Key" Command="{Binding SaveSettingsCommand}"
-                                                    Style="{StaticResource StudioButtonStyle}" Background="#0284C7" Padding="10,4" FontSize="11.5"/>
-                                        </StackPanel>
+                                                    Style="{StaticResource StudioButtonStyle}" Background="#0284C7" Padding="9,4" FontSize="11"/>
+                                        </WrapPanel>
                                     </DockPanel>
 
                                     <TextBlock Grid.Row="1" Foreground="#94A3B8" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"
-                                               Text="Chia tải Round-Robin: Mỗi phần truyện lần lượt gọi Tài khoản #1 → #2 → ... → #10 của CÙNG 1 MODEL (tốc độ nhanh gấp 5–10 lần, không chạm 429 RPM và giữ đồng nhất 100% văn phong!)."/>
+                                               Text="Mẹo x10 sản lượng Gemini Free: (1) Mỗi Key phải tạo ở 1 Google Cloud Project RIÊNG BIỆT trên AI Studio (các Key chung 1 Project sẽ bị chung 20 RPD!). (2) Gộp 3–4 chương/Req + Tự xoay bể Flash-Lite / Gemma 31B + Bổ sung thêm Key NVIDIA NIM Free (build.nvidia.com - 40 RPM)."/>
 
                                     <ListBox Grid.Row="2" ItemsSource="{Binding ProviderSlots}" SelectedItem="{Binding SelectedProviderSlot}"
                                              Background="Transparent" BorderThickness="0"

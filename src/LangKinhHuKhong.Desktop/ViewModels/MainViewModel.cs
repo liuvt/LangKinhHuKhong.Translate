@@ -28,13 +28,16 @@ public sealed class MainViewModel : ObservableObject
     private string _novelOutputName = $"Truyen_Viet_{DateTime.Now:yyyyMMdd_HHmm}";
     private SeriesProfile _selectedSeries = SeriesProfile.Generic;
     private TranslationMode _selectedMode = TranslationMode.DichTruyenChu;
-    private int _maxCharsPerChunk = 2000;
+    private int _chaptersPerRequest = 5;
+    private int _maxCharsPerChunk = 5500;
     private int _startChapterFilter;
     private int _endChapterFilter;
+    private string _targetChaptersInput = string.Empty;
     private bool _mergeIntoSingleNovelFile = true;
     private bool _skipTranslatedChapters = true;
     private bool _useLightweightTagMode = true;
     private bool _useCompactDnaKernel = true;
+    private bool _autoCascadeSiblingModelsOnSameKey = true;
     private bool _enableLivingMemory = true;
     private bool _enableWebSearch;
     private bool _isDryRunMode;
@@ -91,6 +94,7 @@ public sealed class MainViewModel : ObservableObject
     public IReadOnlyList<SeriesProfile> AvailableSeries { get; } = Enum.GetValues<SeriesProfile>();
     public IReadOnlyList<TranslationMode> AvailableModes { get; } = Enum.GetValues<TranslationMode>();
     public IReadOnlyList<ChapterFilterKind> AvailableChapterFilters { get; } = Enum.GetValues<ChapterFilterKind>();
+    public IReadOnlyList<int> AvailableChaptersPerRequest { get; } = [1, 2, 3, 4, 5, 6, 8];
 
     public string DnaFilePath
     {
@@ -148,10 +152,16 @@ public sealed class MainViewModel : ObservableObject
         set => SetProperty(ref _selectedMode, value);
     }
 
+    public int ChaptersPerRequest
+    {
+        get => _chaptersPerRequest;
+        set => SetProperty(ref _chaptersPerRequest, Math.Clamp(value, 1, 8));
+    }
+
     public int MaxCharsPerChunk
     {
         get => _maxCharsPerChunk;
-        set => SetProperty(ref _maxCharsPerChunk, Math.Clamp(value, 500, 6000));
+        set => SetProperty(ref _maxCharsPerChunk, Math.Clamp(value, 1000, 12000));
     }
 
     public int StartChapterFilter
@@ -164,6 +174,12 @@ public sealed class MainViewModel : ObservableObject
     {
         get => _endChapterFilter;
         set => SetProperty(ref _endChapterFilter, Math.Max(0, value));
+    }
+
+    public string TargetChaptersInput
+    {
+        get => _targetChaptersInput;
+        set => SetProperty(ref _targetChaptersInput, value ?? string.Empty);
     }
 
     public bool MergeIntoSingleNovelFile
@@ -188,6 +204,12 @@ public sealed class MainViewModel : ObservableObject
     {
         get => _useCompactDnaKernel;
         set => SetProperty(ref _useCompactDnaKernel, value);
+    }
+
+    public bool AutoCascadeSiblingModelsOnSameKey
+    {
+        get => _autoCascadeSiblingModelsOnSameKey;
+        set => SetProperty(ref _autoCascadeSiblingModelsOnSameKey, value);
     }
 
     public bool EnableLivingMemory
@@ -387,13 +409,14 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand MoveProviderDownCommand { get; }
     public RelayCommand ScanSlotModelsCommand { get; }
     public RelayCommand PasteBulkKeysCommand { get; }
+    public RelayCommand FocusHighQualityProvidersCommand { get; }
+    public RelayCommand CloneGeminiSiblingSlotCommand { get; }
     public RelayCommand ResetDefaultPoolCommand { get; }
     public RelayCommand AddManualCharacterCommand { get; }
     public RelayCommand ResetCharacterAndStorylineCommand { get; }
     public RelayCommand SaveSettingsCommand { get; }
     public RelayCommand StartTranslationCommand { get; }
-    public RelayCommand ResumeFailedAndPartialCommand { get; }
-    public RelayCommand RetranslateSelectedChaptersCommand { get; }
+    public RelayCommand RetranslateCommand { get; }
     public RelayCommand AuditAllContinuityCommand { get; }
     public RelayCommand SelectFilteredChaptersCommand { get; }
     public RelayCommand UnselectAllChaptersCommand { get; }
@@ -402,6 +425,7 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand CopyQuoteCommand { get; }
     public RelayCommand CopyAllNovelCommand { get; }
     public RelayCommand OpenOutputFolderCommand { get; }
+    public RelayCommand OpenStyleDnaFileCommand { get; }
     public RelayCommand OpenCharacterMdFileCommand { get; }
     public RelayCommand OpenStorylineMdFileCommand { get; }
 
@@ -424,14 +448,15 @@ public sealed class MainViewModel : ObservableObject
         MoveProviderDownCommand = new RelayCommand(param => MoveProviderSlot(param as ProviderSlotViewModel, 1), _ => !IsBusy);
         ScanSlotModelsCommand = new RelayCommand(async param => await ScanModelsForSlotAsync(param as ProviderSlotViewModel), _ => !IsBusy);
         PasteBulkKeysCommand = new RelayCommand(param => PasteAndDeduplicateKeys(param as ProviderSlotViewModel), _ => !IsBusy);
+        FocusHighQualityProvidersCommand = new RelayCommand(_ => FocusHighQualityProvidersOnly(), _ => !IsBusy);
+        CloneGeminiSiblingSlotCommand = new RelayCommand(_ => CloneGeminiSiblingSlot(), _ => !IsBusy);
         ResetDefaultPoolCommand = new RelayCommand(_ => ResetDefaultPool(), _ => !IsBusy);
         AddManualCharacterCommand = new RelayCommand(_ => AddManualCharacterEntry(), _ => !IsBusy);
         ResetCharacterAndStorylineCommand = new RelayCommand(_ => ResetCharacterAndStorylineMemory(), _ => !IsBusy);
 
         SaveSettingsCommand = new RelayCommand(_ => SaveSettings(), _ => !IsBusy);
         StartTranslationCommand = new RelayCommand(async _ => await RunBatchTranslationAsync(targetedHashes: null, forceFreshRetranslate: false), _ => !IsBusy && FileQueue.Count > 0);
-        ResumeFailedAndPartialCommand = new RelayCommand(async _ => await RunResumeFailedAndPartialAsync(), _ => !IsBusy && FileQueue.Count > 0);
-        RetranslateSelectedChaptersCommand = new RelayCommand(async _ => await RunRetranslateCheckedChaptersAsync(), _ => !IsBusy && FileQueue.Count > 0);
+        RetranslateCommand = new RelayCommand(async _ => await RunRetranslateAsync(), _ => !IsBusy && FileQueue.Count > 0);
         AuditAllContinuityCommand = new RelayCommand(async _ => await RunContinuityAuditOnlyAsync(), _ => !IsBusy && _allWorkspaceChapters.Count > 0);
         SelectFilteredChaptersCommand = new RelayCommand(_ =>
         {
@@ -463,6 +488,13 @@ public sealed class MainViewModel : ObservableObject
             }
         });
         OpenOutputFolderCommand = new RelayCommand(_ => OpenOutputFolder());
+        OpenStyleDnaFileCommand = new RelayCommand(_ =>
+        {
+            if (string.IsNullOrWhiteSpace(DnaFilePath))
+                DnaFilePath = Path.Combine(_workspaceRoot, "dna", "DNA_STYLE_DOC_SI_V1.2.md");
+            StoryStyleDnaStore.EnsureStyleFileReady(DnaFilePath);
+            OpenExternalFileOrCreate(DnaFilePath);
+        });
         OpenCharacterMdFileCommand = new RelayCommand(_ => OpenExternalFileOrCreate(GetEffectiveCharacterMdPath()));
         OpenStorylineMdFileCommand = new RelayCommand(_ => OpenExternalFileOrCreate(GetEffectiveStorylineMdPath()));
     }
@@ -596,6 +628,19 @@ public sealed class MainViewModel : ObservableObject
                 var cp = checkpoints[i];
                 if (cp.FinalChapter is { Paragraphs.Count: > 0 } currFin)
                 {
+                    currFin.ChapterTitleVi = NovelTextNormalizer.ApplyGlossaryAndStyleLocks(
+                        currFin.ChapterTitleVi,
+                        series,
+                        out _,
+                        enforceZeroEllipsis: true,
+                        stripResidualChinese: true);
+                    currFin.Paragraphs = NovelTextNormalizer.NormalizeNovelParagraphs(
+                        currFin.Paragraphs,
+                        series,
+                        charStore,
+                        out _,
+                        stripResidualChinese: true);
+
                     var prevFin = i > 0 ? checkpoints[i - 1].FinalChapter : null;
                     var nextFin = i + 1 < checkpoints.Length ? checkpoints[i + 1].FinalChapter : null;
                     var audit = StoryContinuityInspector.InspectChapterContinuity(chapters[i], currFin, prevFin, nextFin, charStore);
@@ -699,55 +744,43 @@ public sealed class MainViewModel : ObservableObject
             FilteredWorkspaceChapters.Add(row);
     }
 
-    private async Task RunResumeFailedAndPartialAsync()
+    private async Task RunRetranslateAsync()
     {
-        var targets = _allWorkspaceChapters
-            .Where(IsWithinRangeFilter)
-            .Where(c => c.Status is ChapterTranslationStatus.FailedOrSuspect or ChapterTranslationStatus.PartialDraft || c.HasContinuityWarning)
-            .Select(c => c.SourceContentHash)
-            .ToHashSet(StringComparer.Ordinal);
+        var targets = new HashSet<string>(StringComparer.Ordinal);
+
+        // 1. Lấy toàn bộ các chương đã được tick chọn trên danh sách
+        foreach (var checkedRow in _allWorkspaceChapters.Where(c => c.IsSelected))
+        {
+            targets.Add(checkedRow.SourceContentHash);
+        }
+
+        // 2. Kết hợp thêm các chương nhập trong ô "Các chương cần dịch" (VD: #4, #8, #9-#15, #50)
+        var parsedNumbers = ChapterSelectionParser.ParseChapterSpec(TargetChaptersInput);
+        if (parsedNumbers.Count > 0)
+        {
+            foreach (var row in _allWorkspaceChapters)
+            {
+                int chNum = row.ChapterNumber ?? row.SequenceOrder;
+                if (parsedNumbers.Contains(row.SequenceOrder) || parsedNumbers.Contains(chNum))
+                {
+                    row.IsSelected = true;
+                    targets.Add(row.SourceContentHash);
+                }
+            }
+        }
 
         if (targets.Count == 0)
-        {
-            targets = _allWorkspaceChapters
-                .Where(IsWithinRangeFilter)
-                .Where(c => c.Status != ChapterTranslationStatus.Completed)
-                .Select(c => c.SourceContentHash)
-                .ToHashSet(StringComparer.Ordinal);
-        }
-
-        if (targets.Count == 0)
-        {
-            MessageBox.Show("Tất cả các chương trong phạm vi hiện tại đều đã hoàn thành sạch và khớp mạch truyện!", "Không có chương lỗi/thiếu", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        await RunBatchTranslationAsync(targetedHashes: targets, forceFreshRetranslate: false);
-    }
-
-    private async Task RunRetranslateCheckedChaptersAsync()
-    {
-        var checkedHashes = _allWorkspaceChapters
-            .Where(c => c.IsSelected)
-            .Select(c => c.SourceContentHash)
-            .ToHashSet(StringComparer.Ordinal);
-
-        if (checkedHashes.Count == 0 && SelectedWorkspaceChapter is not null)
-        {
-            checkedHashes.Add(SelectedWorkspaceChapter.SourceContentHash);
-        }
-
-        if (checkedHashes.Count == 0)
         {
             MessageBox.Show(
-                "Hãy tích chọn ít nhất 1 chương trong bảng '📑 Quản Lý Chương & Kiểm Mạch' để dịch lại riêng lẻ!",
-                "Chưa chọn chương",
+                "Hãy tick chọn các chương cần dịch lại trong danh sách HOẶC nhập vào ô 'Các chương cần dịch' (ví dụ: #4, #8, #9-#15, #50) rồi bấm '🔁 Dịch lại'!",
+                "Chưa chọn chương cần dịch lại",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
             return;
         }
 
-        await RunBatchTranslationAsync(targetedHashes: checkedHashes, forceFreshRetranslate: true);
+        // Xóa vị trí chương dịch trước đó, dịch mới hoàn toàn và tự động nối mạch hai đầu (N-1 & N+1)
+        await RunBatchTranslationAsync(targetedHashes: targets, forceFreshRetranslate: true);
     }
 
     private async Task RunContinuityAuditOnlyAsync()
@@ -764,14 +797,6 @@ public sealed class MainViewModel : ObservableObject
         {
             StatusText = "Tuyệt vời! Toàn bộ các chương đã dịch đều khớp mạch nhân vật và xưng hô hai đầu.";
         }
-    }
-
-    private bool IsWithinRangeFilter(ChapterWorkspaceRow row)
-    {
-        int num = row.ChapterNumber ?? row.SequenceOrder;
-        if (StartChapterFilter > 0 && num < StartChapterFilter) return false;
-        if (EndChapterFilter > 0 && num > EndChapterFilter) return false;
-        return true;
     }
 
     private void WireProviderSlotPropertyNotifications()
@@ -882,15 +907,75 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    private void FocusHighQualityProvidersOnly()
+    {
+        foreach (var slot in ProviderSlots)
+        {
+            slot.Enabled = slot.Provider is AiProviderKind.GoogleGeminiFree or AiProviderKind.NvidiaNimFree;
+        }
+        ChaptersPerRequest = Math.Max(ChaptersPerRequest, 5);
+        MaxCharsPerChunk = Math.Max(MaxCharsPerChunk, 5500);
+        AutoCascadeSiblingModelsOnSameKey = true;
+        SaveSettings(silent: true);
+        StatusText = "Đã tắt OpenRouter / Groq / DeepSeek lỗi! Chỉ bật Gemini (gộp 5 chương/request + đa bể Model) & NVIDIA NIM Free.";
+    }
+
+    private void CloneGeminiSiblingSlot()
+    {
+        var firstGemini = ProviderSlots.FirstOrDefault(s => s.Provider == AiProviderKind.GoogleGeminiFree);
+        if (firstGemini is null)
+            return;
+
+        var usedGeminiModels = ProviderSlots
+            .Where(s => s.Provider == AiProviderKind.GoogleGeminiFree)
+            .Select(s => s.Model)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        string[] siblingCandidates = ["gemini-3.5-flash-lite", "gemma-4-31b-it", "gemini-3.6-flash", "gemini-flash-latest"];
+        string nextModel = siblingCandidates.FirstOrDefault(m => !usedGeminiModels.Contains(m)) ?? "gemini-3.5-flash-lite";
+
+        var clonedSlot = new ProviderEndpointSlot
+        {
+            Provider = AiProviderKind.GoogleGeminiFree,
+            DisplayName = $"Google Gemini Free — Bể phụ ({nextModel})",
+            Enabled = true,
+            BaseUrl = firstGemini.BaseUrl,
+            Model = nextModel,
+            ApiKeys = MultiProviderPoolClient.SplitKeys(firstGemini.RawApiKeysText),
+            SameModelCooldownSeconds = firstGemini.SameModelCooldownSeconds,
+            PacingDelayMs = firstGemini.PacingDelayMs
+        };
+
+        int insertIdx = ProviderSlots.IndexOf(firstGemini) + 1;
+        var newVm = ProviderSlotViewModel.FromModel(clonedSlot, insertIdx + 1);
+        ProviderSlots.Insert(insertIdx, newVm);
+        for (int i = 0; i < ProviderSlots.Count; i++)
+            ProviderSlots[i].PriorityOrder = i + 1;
+
+        WireProviderSlotPropertyNotifications();
+        SaveSettings(silent: true);
+        StatusText = $"Đã tạo thêm nhánh bể RPD độc lập '{nextModel}' dùng chung dàn Key Gemini hiện tại!";
+    }
+
     private void ResetDefaultPool()
     {
+        var existingKeysByProvider = ProviderSlots
+            .GroupBy(s => s.Provider)
+            .ToDictionary(g => g.Key, g => g.First().RawApiKeysText);
+
         ProviderSlots.Clear();
         var defaults = ProviderEndpointSlot.CreateDefaultTier1Pool();
         for (int i = 0; i < defaults.Count; i++)
-            ProviderSlots.Add(ProviderSlotViewModel.FromModel(defaults[i], i + 1));
+        {
+            var vm = ProviderSlotViewModel.FromModel(defaults[i], i + 1);
+            if (existingKeysByProvider.TryGetValue(vm.Provider, out var savedKeys) && !string.IsNullOrWhiteSpace(savedKeys))
+                vm.RawApiKeysText = savedKeys;
+            ProviderSlots.Add(vm);
+        }
 
         WireProviderSlotPropertyNotifications();
-        StatusText = "Đã khôi phục thứ tự Hồ xoay vòng Tier-1 mặc định.";
+        SaveSettings(silent: true);
+        StatusText = "Đã khôi phục Hồ chuẩn (Gemini + NVIDIA NIM bật sẵn, giữ nguyên toàn bộ API Key của bạn).";
     }
 
     private void AddManualCharacterEntry()
@@ -1145,10 +1230,24 @@ public sealed class MainViewModel : ObservableObject
     {
         if (FileQueue.Count == 0) return;
 
+        if (string.IsNullOrWhiteSpace(DnaFilePath))
+            DnaFilePath = Path.Combine(_workspaceRoot, "dna", "DNA_STYLE_DOC_SI_V1.2.md");
+
+        try
+        {
+            StoryStyleDnaStore.EnsureStyleFileReady(DnaFilePath);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Không thể khởi tạo file Style truyện (DNA) tại:\n{DnaFilePath}\nChi tiết: {ex.Message}", "Lỗi File Style DNA", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
         var options = BuildCurrentOptions();
         if (targetedHashes is { Count: > 0 })
         {
             options.TargetedChapterHashes = targetedHashes;
+            options.TargetChaptersSpec = string.Empty; // Đã quy đổi đầy đủ sang TargetedChapterHashes
             options.ForceRetranslateTargetedChapters = forceFreshRetranslate;
             if (forceFreshRetranslate)
             {
@@ -1168,12 +1267,6 @@ public sealed class MainViewModel : ObservableObject
                 "Chưa nhập API Key vào Pool",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
-            return;
-        }
-
-        if (!File.Exists(DnaFilePath))
-        {
-            MessageBox.Show($"Không tìm thấy file DNA tại:\n{DnaFilePath}", "Lỗi File DNA", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
 
@@ -1200,7 +1293,7 @@ public sealed class MainViewModel : ObservableObject
 
         try
         {
-            using var httpClient = new HttpClient { Timeout = TimeSpan.FromMinutes(4) };
+            using var httpClient = new HttpClient { Timeout = TimeSpan.FromMinutes(8) };
             IAiTranslatorClient client = IsDryRunMode
                 ? new DryRunMockClient()
                 : new MultiProviderPoolClient(httpClient, AppendLogThreadSafe, UpdateAccountHealthThreadSafe);
@@ -1315,7 +1408,7 @@ public sealed class MainViewModel : ObservableObject
             await RefreshChapterWorkspaceAsync();
             QaStatusMetric = "CÓ CHƯƠNG LỖI/TẠM DỪNG";
             QaStatusColorHex = "#F59E0B";
-            string savedNote = "\n\n✅ Toàn bộ các chương đã xong & phần đang dở đã được lưu vào bảng '📑 Quản Lý Chương & Kiểm Mạch'. Bạn có thể bấm '▶️ Dịch bù Chương Lỗi & Lưu tạm' bất cứ lúc nào để chạy tiếp!";
+            string savedNote = "\n\n✅ Toàn bộ các chương đã xong & phần đang dở đã được lưu vào bảng '📑 Quản Lý Chương & Kiểm Mạch'. Bạn có thể tick chọn hoặc nhập danh sách chương rồi bấm '🔁 Dịch lại' để dịch tiếp!";
 
             StatusText = $"Tạm dừng: {ex.Message}";
             AppendLog($"[TẠM DỪNG] {ex.Message}");
@@ -1464,6 +1557,7 @@ public sealed class MainViewModel : ObservableObject
             ProviderPool = pool,
             UseLightweightTagMode = UseLightweightTagMode,
             UseCompactDnaKernelForFreeApis = UseCompactDnaKernel,
+            AutoCascadeSiblingModelsOnSameKey = AutoCascadeSiblingModelsOnSameKey,
             EnableLivingMemory = EnableLivingMemory,
             CharacterRegistryMarkdownPath = GetEffectiveCharacterMdPath(),
             StorylineMarkdownPath = GetEffectiveStorylineMdPath(),
@@ -1473,8 +1567,10 @@ public sealed class MainViewModel : ObservableObject
             ChapterCacheDirectory = GetCacheDirectory(),
             StartChapterNumber = StartChapterFilter > 0 ? StartChapterFilter : null,
             EndChapterNumber = EndChapterFilter > 0 ? EndChapterFilter : null,
+            TargetChaptersSpec = TargetChaptersInput.Trim(),
             Series = SelectedSeries,
             Mode = SelectedMode,
+            ChaptersPerRequest = ChaptersPerRequest,
             MaxSourceCharsPerChunk = MaxCharsPerChunk,
             SkipAlreadyTranslatedChapters = SkipTranslatedChapters,
             EnableDeepSeekWebSearch = EnableWebSearch
@@ -1516,12 +1612,16 @@ public sealed class MainViewModel : ObservableObject
         StorylineFilePath = opts.StorylineMarkdownPath ?? string.Empty;
         SelectedSeries = opts.Series;
         SelectedMode = opts.Mode;
-        MaxCharsPerChunk = opts.MaxSourceCharsPerChunk is >= 500 and <= 2500 ? opts.MaxSourceCharsPerChunk : 2000;
+        ChaptersPerRequest = opts.ChaptersPerRequest is >= 1 and <= 8 ? opts.ChaptersPerRequest : 5;
+        // Nâng cấp tự động cấu hình cũ (2000 chữ dành cho Groq) lên 5500 chữ để Gemini không bao giờ cắt đôi 1 chương tốn gấp đôi RPD!
+        MaxCharsPerChunk = opts.MaxSourceCharsPerChunk is > 2000 and <= 12000 ? opts.MaxSourceCharsPerChunk : 5500;
         StartChapterFilter = opts.StartChapterNumber ?? 0;
         EndChapterFilter = opts.EndChapterNumber ?? 0;
+        TargetChaptersInput = opts.TargetChaptersSpec ?? string.Empty;
         SkipTranslatedChapters = opts.SkipAlreadyTranslatedChapters;
         UseLightweightTagMode = opts.UseLightweightTagMode;
         UseCompactDnaKernel = opts.UseCompactDnaKernelForFreeApis;
+        AutoCascadeSiblingModelsOnSameKey = opts.AutoCascadeSiblingModelsOnSameKey;
         EnableLivingMemory = opts.EnableLivingMemory;
         EnableWebSearch = opts.EnableDeepSeekWebSearch;
 
@@ -1529,6 +1629,12 @@ public sealed class MainViewModel : ObservableObject
         var poolSource = opts.ProviderPool.Count > 0
             ? opts.ProviderPool
             : ProviderEndpointSlot.CreateDefaultTier1Pool(legacyKey);
+
+        if (poolSource.All(p => p.Provider != AiProviderKind.NvidiaNimFree))
+        {
+            int insertPos = poolSource.Count >= 1 ? 1 : 0;
+            poolSource.Insert(insertPos, ProviderEndpointSlot.CreateDefaultNvidiaNimSlot());
+        }
 
         for (int i = 0; i < poolSource.Count; i++)
             ProviderSlots.Add(ProviderSlotViewModel.FromModel(poolSource[i], i + 1));

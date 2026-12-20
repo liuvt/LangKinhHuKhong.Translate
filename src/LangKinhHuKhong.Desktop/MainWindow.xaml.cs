@@ -86,8 +86,9 @@ public partial class MainWindow : Window
     {
         var dlg = new OpenFileDialog
         {
-            Title = "Chọn file quy chuẩn DNA",
-            Filter = "Markdown DNA (*.md;*.txt)|*.md;*.txt|Tất cả tệp (*.*)|*.*"
+            Title = "Chọn (hoặc nhập tên mới để tự phân tích) File Style Truyện (DNA .md)",
+            Filter = "Markdown Style DNA (*.md;*.txt)|*.md;*.txt|Tất cả tệp (*.*)|*.*",
+            CheckFileExists = false
         };
 
         if (dlg.ShowDialog(this) == true)

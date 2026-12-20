@@ -452,3 +452,60 @@ public sealed partial class NaturalStringComparer : IComparer<string?>
         return xMatches.Count.CompareTo(yMatches.Count);
     }
 }
+
+/// <summary>
+/// Phân giải biểu thức chọn chương linh hoạt kiểu "#4, #8, #9-#15, #50" hoặc "4, 8, 9-15, 50".
+/// </summary>
+public static partial class ChapterSelectionParser
+{
+    [GeneratedRegex(@"^(?:ch(?:ương)?\s*)?#?\s*(?<start>\d+)\s*(?:(?:-|–|—|\.\.|~|đến|to)\s*(?:ch(?:ương)?\s*)?#?\s*(?<end>\d+))?$", RegexOptions.IgnoreCase)]
+    private static partial Regex RangeOrSingleTokenRegex();
+
+    public static SortedSet<int> ParseChapterSpec(string? spec)
+    {
+        var result = new SortedSet<int>();
+        if (string.IsNullOrWhiteSpace(spec))
+            return result;
+
+        var tokens = spec.Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var tok in tokens)
+        {
+            var m = RangeOrSingleTokenRegex().Match(tok);
+            if (!m.Success)
+            {
+                // Hỗ trợ trường hợp gõ cách nhau bằng khoảng trắng: "#4 #8 #50"
+                foreach (var sub in tok.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var sm = RangeOrSingleTokenRegex().Match(sub);
+                    if (sm.Success)
+                        AddMatchToSet(sm, result);
+                }
+                continue;
+            }
+
+            AddMatchToSet(m, result);
+        }
+
+        return result;
+    }
+
+    private static void AddMatchToSet(Match m, SortedSet<int> set)
+    {
+        if (!int.TryParse(m.Groups["start"].Value, out int start) || start <= 0)
+            return;
+
+        if (m.Groups["end"].Success && int.TryParse(m.Groups["end"].Value, out int end) && end > 0)
+        {
+            int lo = Math.Min(start, end);
+            int hi = Math.Max(start, end);
+            // Chặn an toàn tránh gõ nhầm số hàng triệu gây treo RAM
+            hi = Math.Min(hi, lo + 20000);
+            for (int n = lo; n <= hi; n++)
+                set.Add(n);
+        }
+        else
+        {
+            set.Add(start);
+        }
+    }
+}

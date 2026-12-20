@@ -70,25 +70,62 @@ public sealed class ResilientSeriesProfileJsonConverter : JsonConverter<SeriesPr
         => writer.WriteStringValue(value.ToString());
 }
 
+[JsonConverter(typeof(ResilientAiProviderKindJsonConverter))]
 public enum AiProviderKind
 {
     GoogleGeminiFree,
+    NvidiaNimFree,
     OpenRouterFree,
     GroqQwenFree,
     DeepSeekOfficial,
     CustomColabOrLocal
 }
 
+public sealed class ResilientAiProviderKindJsonConverter : JsonConverter<AiProviderKind>
+{
+    public override AiProviderKind Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            var raw = reader.GetString();
+            if (!string.IsNullOrWhiteSpace(raw) && Enum.TryParse<AiProviderKind>(raw, ignoreCase: true, out var parsed))
+                return parsed;
+            return AiProviderKind.CustomColabOrLocal;
+        }
+
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int num) && Enum.IsDefined(typeof(AiProviderKind), num))
+            return (AiProviderKind)num;
+
+        return AiProviderKind.CustomColabOrLocal;
+    }
+
+    public override void Write(Utf8JsonWriter writer, AiProviderKind value, JsonSerializerOptions options)
+        => writer.WriteStringValue(value.ToString());
+}
+
 public sealed class ProviderEndpointSlot
 {
+    [JsonConverter(typeof(ResilientAiProviderKindJsonConverter))]
     public AiProviderKind Provider { get; set; } = AiProviderKind.GoogleGeminiFree;
     public string DisplayName { get; set; } = string.Empty;
     public bool Enabled { get; set; } = true;
     public string BaseUrl { get; set; } = string.Empty;
     public string Model { get; set; } = string.Empty;
     public List<string> ApiKeys { get; set; } = [];
-    public int SameModelCooldownSeconds { get; set; } = 12;
+    public int SameModelCooldownSeconds { get; set; } = 15;
     public int PacingDelayMs { get; set; } = 2500;
+
+    public static ProviderEndpointSlot CreateDefaultNvidiaNimSlot() => new()
+    {
+        Provider = AiProviderKind.NvidiaNimFree,
+        DisplayName = "2. NVIDIA NIM Free (build.nvidia.com - 40 RPM DeepSeek/Qwen)",
+        Enabled = true,
+        BaseUrl = "https://integrate.api.nvidia.com/v1",
+        Model = "deepseek-ai/deepseek-v4.1-flash",
+        ApiKeys = [],
+        SameModelCooldownSeconds = 10,
+        PacingDelayMs = 1600
+    };
 
     public static List<ProviderEndpointSlot> CreateDefaultTier1Pool(string? existingDeepSeekKey = null)
     {
@@ -97,41 +134,42 @@ public sealed class ProviderEndpointSlot
             new ProviderEndpointSlot
             {
                 Provider = AiProviderKind.GoogleGeminiFree,
-                DisplayName = "1. Google Gemini Free (AI Studio)",
+                DisplayName = "1. Google Gemini Free (AI Studio - Đa bể Flash/Lite/Gemma)",
                 Enabled = true,
                 BaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
                 Model = "gemini-3.8-flash",
                 ApiKeys = [],
-                SameModelCooldownSeconds = 12,
+                SameModelCooldownSeconds = 20,
                 PacingDelayMs = 4000
             },
+            CreateDefaultNvidiaNimSlot(),
             new ProviderEndpointSlot
             {
                 Provider = AiProviderKind.OpenRouterFree,
-                DisplayName = "2. OpenRouter (:free - Auto Router)",
-                Enabled = true,
+                DisplayName = "3. OpenRouter (:free - Dự phòng, tắt mặc định)",
+                Enabled = false,
                 BaseUrl = "https://openrouter.ai/api/v1",
                 Model = "openrouter/free",
                 ApiKeys = [],
-                SameModelCooldownSeconds = 10,
+                SameModelCooldownSeconds = 12,
                 PacingDelayMs = 3000
             },
             new ProviderEndpointSlot
             {
                 Provider = AiProviderKind.GroqQwenFree,
-                DisplayName = "3. Groq Cloud Free (Qwen 3.8 27B)",
-                Enabled = true,
+                DisplayName = "4. Groq Cloud Free (Giới hạn 6k TPM - tắt mặc định)",
+                Enabled = false,
                 BaseUrl = "https://api.groq.com/openai/v1",
                 Model = "qwen/qwen3.8-27b",
                 ApiKeys = [],
-                SameModelCooldownSeconds = 15,
+                SameModelCooldownSeconds = 20,
                 PacingDelayMs = 4500
             },
             new ProviderEndpointSlot
             {
                 Provider = AiProviderKind.DeepSeekOfficial,
-                DisplayName = "4. DeepSeek Official (Pay-as-you-go)",
-                Enabled = true,
+                DisplayName = "5. DeepSeek Official (Trả phí Pay-as-you-go)",
+                Enabled = !string.IsNullOrWhiteSpace(existingDeepSeekKey),
                 BaseUrl = "https://api.deepseek.com",
                 Model = "deepseek-chat",
                 ApiKeys = string.IsNullOrWhiteSpace(existingDeepSeekKey) ? [] : [existingDeepSeekKey.Trim()],
@@ -141,7 +179,7 @@ public sealed class ProviderEndpointSlot
             new ProviderEndpointSlot
             {
                 Provider = AiProviderKind.CustomColabOrLocal,
-                DisplayName = "5. Custom Kaggle / Colab / Ollama URL",
+                DisplayName = "6. Custom SiliconFlow / ModelScope / Ollama URL",
                 Enabled = false,
                 BaseUrl = "http://localhost:11434/v1",
                 Model = "qwen2.5:14b",
@@ -175,6 +213,7 @@ public sealed class TranslationOptions
     public bool UseMultiProviderPool { get; set; } = true;
     public bool UseLightweightTagMode { get; set; } = true;
     public bool UseCompactDnaKernelForFreeApis { get; set; } = true;
+    public bool AutoCascadeSiblingModelsOnSameKey { get; set; } = true;
 
     public bool EnableLivingMemory { get; set; } = true;
     public string CharacterRegistryMarkdownPath { get; set; } = string.Empty;
@@ -187,6 +226,11 @@ public sealed class TranslationOptions
 
     public int? StartChapterNumber { get; set; }
     public int? EndChapterNumber { get; set; }
+
+    /// <summary>
+    /// Biểu thức danh sách chương cần dịch / dịch lại (VD: "#4, #8, #9-#15, #50").
+    /// </summary>
+    public string TargetChaptersSpec { get; set; } = string.Empty;
 
     [JsonIgnore]
     public HashSet<string> TargetedChapterHashes { get; set; } = [];
@@ -201,14 +245,30 @@ public sealed class TranslationOptions
     public SeriesProfile Series { get; set; } = SeriesProfile.Generic;
     public string DefaultIntensity { get; set; } = "3/5";
 
-    public int MaxSourceCharsPerChunk { get; set; } = 2000;
+    /// <summary>
+    /// Số chương gộp chung vào 1 lần gọi API (1 - 5 chương/request).
+    /// Gemini giới hạn gắt ở RPD (Request/ngày) nhưng dư dả 250k TPM & 32k Output:
+    /// Gộp 3-4 chương/request giúp tăng gấp 6-8 lần số chương dịch được mỗi ngày trên cùng 1 Key!
+    /// </summary>
+    public int ChaptersPerRequest { get; set; } = 3;
+
+    public int MaxSourceCharsPerChunk { get; set; } = 5500;
     public int SlidingContextParagraphs { get; set; } = 4;
     public int MinDelayBetweenRequestsMs { get; set; } = 300;
     public bool SkipAlreadyTranslatedChapters { get; set; } = true;
     public bool EnableDeepSeekWebSearch { get; set; } = false;
 
     public double Temperature { get; set; } = 0.3;
-    public int MaxOutputTokens { get; set; } = 8192;
+    public int MaxOutputTokens { get; set; } = 32768;
+}
+
+public sealed class MultiChapterBatchRequest
+{
+    public List<SourceChapter> Chapters { get; init; } = [];
+    public string PreviousTranslatedTail { get; init; } = string.Empty;
+    public string NextChapterAnchorHead { get; init; } = string.Empty;
+    public string CharacterGlossaryBlock { get; init; } = string.Empty;
+    public string StorylineContextBlock { get; init; } = string.Empty;
 }
 
 public sealed class SourceChapter
@@ -280,6 +340,12 @@ public sealed class ChunkTranslationPayload
 
     [JsonPropertyName("plot_summary")]
     public string PlotSummary { get; set; } = string.Empty;
+
+    [JsonPropertyName("style_notes")]
+    public List<string> StyleNotes { get; set; } = [];
+
+    [JsonPropertyName("trending_additions")]
+    public List<string> TrendingAdditions { get; set; } = [];
 
     [JsonPropertyName("source_warnings")]
     public List<string> SourceWarnings { get; set; } = [];
@@ -372,6 +438,8 @@ public sealed class TranslatedChapter
     public List<HighlightQuote> HighlightQuotes { get; set; } = [];
     public List<DetectedEntity> NewEntities { get; set; } = [];
     public List<AuthorTypoAlert> AuthorTypos { get; set; } = [];
+    public List<string> StyleNotes { get; set; } = [];
+    public List<string> TrendingAdditions { get; set; } = [];
     public List<string> Warnings { get; set; } = [];
 }
 

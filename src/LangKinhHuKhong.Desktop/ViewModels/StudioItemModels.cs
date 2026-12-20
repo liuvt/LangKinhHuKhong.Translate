@@ -141,7 +141,8 @@ public sealed class ProviderSlotViewModel : ObservableObject
 
     private static IReadOnlyList<string> GetDefaultSuggestions(AiProviderKind provider) => provider switch
     {
-        AiProviderKind.GoogleGeminiFree => ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"],
+        AiProviderKind.GoogleGeminiFree => ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemma-4-31b-it", "gemini-flash-latest"],
+        AiProviderKind.NvidiaNimFree => ["deepseek-ai/deepseek-v4.1-flash", "qwen/qwen3-235b-a22b", "qwen/qwen4-35b-a3b", "deepseek-ai/deepseek-r1-0528"],
         AiProviderKind.OpenRouterFree => ["openrouter/free", "qwen/qwen3.8-27b:free", "google/gemma-4-31b-it:free"],
         AiProviderKind.GroqQwenFree => ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "llama-3.3-70b-versatile"],
         AiProviderKind.DeepSeekOfficial => ["deepseek-flash", "deepseek-chat", "deepseek-v4-pro"],
@@ -381,7 +382,7 @@ public sealed class ChapterWorkspaceRow : ObservableObject
                 .SelectMany(k => k.Value.Paragraphs);
             PreviewTranslatedText = string.Join("\r\n\r\n", draftParas);
             DetailNote = string.IsNullOrWhiteSpace(record.LastErrorMessage)
-                ? $"Đã lưu tạm {record.CompletedChunks.Count}/{TotalChunks} phần — bấm 'Dịch bù' để nối tiếp phần còn thiếu."
+                ? $"Đã lưu tạm {record.CompletedChunks.Count}/{TotalChunks} phần — tích chọn hoặc nhập mã chương và bấm '🔁 Dịch lại'."
                 : record.LastErrorMessage;
         }
         else
@@ -389,7 +390,7 @@ public sealed class ChapterWorkspaceRow : ObservableObject
             DisplayTitle = RawHeader;
             PreviewTranslatedText = record.Status == ChapterTranslationStatus.FailedOrSuspect
                 ? $"[CHƯƠNG LỖI CẦN DỊCH LẠI]\r\nLý do: {record.LastErrorMessage}"
-                : "[Chương này chưa được dịch. Tích chọn và bấm 'Dịch lại MỚI chương tích chọn' hoặc bấm 'Bắt đầu dịch cuốn chiếu'.]";
+                : "[Chương này chưa được dịch. Tích chọn (hoặc nhập #chương) rồi bấm '🔁 Dịch lại', hoặc bấm '▶ BẮT ĐẦU DỊCH CUỐN CHIẾU'.]";
             DetailNote = string.IsNullOrWhiteSpace(record.LastErrorMessage)
                 ? $"{SourceCharCount:N0} chữ gốc tiếng Trung"
                 : record.LastErrorMessage;

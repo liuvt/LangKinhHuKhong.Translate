@@ -64,7 +64,14 @@ public sealed partial class CharacterRegistryStore
                 if (stateItems is not null)
                 {
                     foreach (var it in stateItems.Where(x => !string.IsNullOrWhiteSpace(x.SourceCn)))
-                        _items[it.SourceCn.Trim()] = it;
+                    {
+                        if (TrySanitizeCharacterName(it.LockedVi, it.RoleAndPronounNote, out var cleanVi, out var mergedNote))
+                        {
+                            it.LockedVi = cleanVi;
+                            it.RoleAndPronounNote = mergedNote;
+                            _items[it.SourceCn.Trim()] = it;
+                        }
+                    }
                 }
             }
             catch
@@ -77,6 +84,58 @@ public sealed partial class CharacterRegistryStore
         {
             ParseAndMergeMarkdownFile(File.ReadAllText(_markdownPath, Encoding.UTF8));
         }
+    }
+
+    public static bool TrySanitizeCharacterName(string? rawVi, string? rawNote, out string cleanVi, out string mergedNote)
+    {
+        cleanVi = string.Empty;
+        mergedNote = rawNote?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(rawVi))
+            return false;
+
+        string candidate = rawVi.Trim().Trim('*', '`', '“', '”', '"');
+        string extractedExtra = string.Empty;
+
+        int parenIdx = candidate.IndexOf('(');
+        if (parenIdx > 0)
+        {
+            extractedExtra = candidate[parenIdx..].Trim('(', ')', ' ');
+            candidate = candidate[..parenIdx].Trim();
+        }
+
+        foreach (var sep in new[] { " - ", " – ", " — ", ": ", "：", ", " })
+        {
+            int idx = candidate.IndexOf(sep, StringComparison.Ordinal);
+            if (idx > 0)
+            {
+                string tail = candidate[(idx + sep.Length)..].Trim();
+                extractedExtra = string.IsNullOrWhiteSpace(extractedExtra) ? tail : $"{tail}; {extractedExtra}";
+                candidate = candidate[..idx].Trim();
+                break;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(candidate) ||
+            candidate.Length > 30 ||
+            candidate.Contains('"') ||
+            candidate.Contains('“') ||
+            candidate.Contains("xưng ", StringComparison.OrdinalIgnoreCase) ||
+            candidate.StartsWith("Nữ chính", StringComparison.OrdinalIgnoreCase) ||
+            candidate.StartsWith("Nam chính", StringComparison.OrdinalIgnoreCase) ||
+            candidate.StartsWith("Nhân vật", StringComparison.OrdinalIgnoreCase) ||
+            candidate.StartsWith("Vai ", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        cleanVi = candidate;
+        if (!string.IsNullOrWhiteSpace(extractedExtra))
+        {
+            mergedNote = string.IsNullOrWhiteSpace(mergedNote)
+                ? extractedExtra
+                : (mergedNote.Contains(extractedExtra, StringComparison.OrdinalIgnoreCase) ? mergedNote : $"{extractedExtra} • {mergedNote}");
+        }
+        return true;
     }
 
     private void ParseAndMergeMarkdownFile(string mdContent)
@@ -140,8 +199,10 @@ public sealed partial class CharacterRegistryStore
 
     private void UpsertFromMarkdown(string cn, string vi, int mdMentions, string roleNote, List<string> variants, string typoWarn)
     {
-        if (string.IsNullOrWhiteSpace(cn) || string.IsNullOrWhiteSpace(vi))
+        if (string.IsNullOrWhiteSpace(cn) || !TrySanitizeCharacterName(vi, roleNote, out var cleanVi, out var cleanRoleNote))
             return;
+        vi = cleanVi;
+        roleNote = cleanRoleNote;
 
         if (!_items.TryGetValue(cn, out var existing))
         {
@@ -226,8 +287,7 @@ public sealed partial class CharacterRegistryStore
         foreach (var ent in newEntities)
         {
             string cn = ent.Cn?.Trim() ?? string.Empty;
-            string vi = ent.Vi?.Trim() ?? string.Empty;
-            if (string.IsNullOrEmpty(cn) || string.IsNullOrEmpty(vi))
+            if (string.IsNullOrEmpty(cn) || !TrySanitizeCharacterName(ent.Vi, ent.Note, out var vi, out var sanitizedNote))
                 continue;
 
             if (knownTypoVariants.ContainsKey(cn))
@@ -235,8 +295,8 @@ public sealed partial class CharacterRegistryStore
 
             if (_items.TryGetValue(cn, out var existing))
             {
-                if (!string.IsNullOrWhiteSpace(ent.Note) && string.IsNullOrWhiteSpace(existing.RoleAndPronounNote))
-                    existing.RoleAndPronounNote = ent.Note.Trim();
+                if (!string.IsNullOrWhiteSpace(sanitizedNote) && string.IsNullOrWhiteSpace(existing.RoleAndPronounNote))
+                    existing.RoleAndPronounNote = sanitizedNote;
                 existing.LastSeenChapter = chapterKey;
                 continue;
             }
@@ -248,7 +308,7 @@ public sealed partial class CharacterRegistryStore
                 LockedVi = vi,
                 FirstSeenChapter = chapterKey,
                 LastSeenChapter = chapterKey,
-                RoleAndPronounNote = ent.Note?.Trim() ?? string.Empty
+                RoleAndPronounNote = sanitizedNote
             };
 
             if (suspectedCanon is not null)

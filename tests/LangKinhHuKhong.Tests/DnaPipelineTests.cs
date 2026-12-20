@@ -83,29 +83,37 @@ public sealed class DnaPipelineTests
     }
 
     [Fact]
-    public void LiteraryNormalizer_PreservesLiteraryEllipsis_PreservesAcronymsWithoutTtsSpelling_AndRewritesRawQuestionMarks()
+    public void ContextualTtsNormalizer_EliminatesAllEllipses_InjectsSceneTransitionPhrases_AndStripsChineseAndMarkdownStars()
     {
         var input = new[]
         {
-            "“Ngươi...... ngươi...” Hắn lắp bắp không nói nên lời. . .",
-            "Hệ thống API và cổng USB xem phim 4K trên RTX 3050 cho khách VIP.",
-            "Hắn sững sờ: “???”"
+            "*Lời tựa: Đêm khuya sâu thẳm, anh khóa chặt cô vào thế giới riêng...*",
+            "“Ngươi...... ngươi…” Hắn lắp bắp không nói nên lời. . .",
+            "***",
+            "Hạ Phồn Tinh (夏繁星) sững sờ: “???”"
         };
 
-        var normalized = NovelTextNormalizer.NormalizeNovelParagraphs(input, SeriesProfile.Generic, characterStore: null, out int fixes);
+        var normalized = NovelTextNormalizer.NormalizeNovelParagraphs(
+            input,
+            SeriesProfile.Generic,
+            characterStore: null,
+            out int fixes,
+            stripResidualChinese: true);
         var joined = string.Join("\n", normalized);
 
         Assert.True(fixes > 0);
-        // Giữ nguyên dấu lửng văn học chuẩn `…` và giữ nguyên từ viết tắt (tuyệt đối không đánh vần TTS!)
-        Assert.Contains("…", joined);
-        Assert.DoesNotContain("......", joined);
+        // Tuyệt đối không còn dấu "...", "…", dấu sao Markdown hay chữ Hán làm ảnh hưởng TTS!
+        Assert.DoesNotContain("...", joined);
+        Assert.DoesNotContain("…", joined);
         Assert.DoesNotContain(". . .", joined);
+        Assert.DoesNotContain("*", joined);
         Assert.DoesNotContain("???", joined);
-        Assert.Contains("API", joined);
-        Assert.Contains("USB", joined);
-        Assert.Contains("VIP", joined);
-        Assert.DoesNotContain("Ây Bi Ai", joined);
-        Assert.DoesNotContain("Diu Ét Bi", joined);
+        Assert.False(NovelTextNormalizer.ContainsResidualChinese(joined));
+
+        // Ngập ngừng giữa câu chuyển thành dấu phẩy, cắt cảnh '***' tự động thêm câu dẫn chuyển mạch "Một lúc sau."
+        Assert.Contains("Ngươi, ngươi.", joined);
+        Assert.Contains("Một lúc sau.", joined);
+        Assert.Contains("Hạ Phồn Tinh sững sờ:", joined);
     }
 
     [Fact]
@@ -779,6 +787,333 @@ public sealed class DnaPipelineTests
             Assert.Contains("chiếc tạp chí cầm ngược", capturedCh2IsolatedChunk!.StorylineContextBlock);
             Assert.Contains("bước xuống sân ga Lâm Hải", capturedCh2IsolatedChunk!.PreviousTranslatedTail);
             Assert.Contains("叶凡 => Diệp Phàm [Đã gọi: 2 lần]", capturedCh2IsolatedChunk!.CharacterGlossaryBlock);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task MultiChapterBatching_Packs3ChaptersInto1SingleHttpRequest_AndPersistsAll3IndividuallyToCache()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "LkhkMegaBatch_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            string dnaPath = Path.Combine(tempDir, "dna.md");
+            await File.WriteAllTextAsync(dnaPath, "# DNA V2.0");
+
+            string raw3Chapters = """
+                ## 第 1 章 列车奇遇
+                叶凡拿着一本英文杂志走到了少妇身前。
+                ## 第 2 章 抵达临海
+                列车缓缓停靠在临海市站台，叶凡走下车厢。
+                ## 第 3 章 小姨别墅
+                苏如雪打开别墅大门，微笑着看向叶凡。
+                """;
+
+            int httpChatCalls = 0;
+            var handler = new StubHttpMessageHandler((req, _) =>
+            {
+                httpChatCalls++;
+                string batchedReply = """
+                    @CHAPTER_BEGIN: 1
+                    @TITLE: Chương 1: Kỳ ngộ trên tàu
+                    Diệp Phàm cầm một cuốn tạp chí tiếng Anh thong thả bước tới trước mặt thiếu phụ xinh đẹp trên chuyến tàu.
+                    @PLOT: Diệp Phàm bắt chuyện trên tàu.
+                    @ENTITY: 叶凡 -> Diệp Phàm | Thiếu niên xuống núi
+
+                    @CHAPTER_BEGIN: 2
+                    @TITLE: Chương 2: Tới thành phố Lâm Hải
+                    Đoàn tàu từ từ dừng lại ở sân ga thành phố Lâm Hải, Diệp Phàm khoác túi bước xuống khỏi toa tàu đông đúc.
+                    @PLOT: Diệp Phàm đặt chân tới sân ga Lâm Hải.
+
+                    @CHAPTER_BEGIN: 3
+                    @TITLE: Chương 3: Biệt thự của dì nhỏ
+                    Tô Như Tuyết mở cánh cổng biệt thự sang trọng, khẽ mỉm cười dịu dàng nhìn về phía Diệp Phàm vừa tới nơi.
+                    @PLOT: Diệp Phàm gặp Tô Như Tuyết tại biệt thự.
+                    @ENTITY: 苏如雪 -> Tô Như Tuyết | Dì nhỏ của Diệp Phàm
+                    """;
+
+                var jsonResp = JsonSerializer.Serialize(new
+                {
+                    choices = new[] { new { message = new { content = batchedReply } } },
+                    usage = new { prompt_tokens = 2100, completion_tokens = 380 }
+                });
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(jsonResp, Encoding.UTF8, "application/json")
+                };
+            });
+
+            using var http = new HttpClient(handler);
+            var poolClient = new MultiProviderPoolClient(http);
+            var pipeline = new NovelTranslationPipeline(poolClient);
+
+            var opts = new TranslationOptions
+            {
+                DnaFilePath = dnaPath,
+                OutputDirectory = tempDir,
+                ChapterCacheDirectory = Path.Combine(tempDir, "chapters_cache"),
+                ChaptersPerRequest = 3,
+                MaxSourceCharsPerChunk = 5500,
+                ProviderPool =
+                [
+                    new ProviderEndpointSlot
+                    {
+                        Provider = AiProviderKind.GoogleGeminiFree,
+                        DisplayName = "Gemini 3.8 Flash",
+                        Enabled = true,
+                        BaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+                        Model = "gemini-3.8-flash",
+                        ApiKeys = ["gem_key_1"],
+                        PacingDelayMs = 0
+                    }
+                ]
+            };
+
+            var res = await pipeline.ExecuteDetailedAsync(raw3Chapters, "mega_batch", opts);
+
+            // Cả 3 chương được dịch trọn vẹn chỉ bằng ĐÚNG 1 REQUEST HTTP DUY NHẤT!
+            Assert.Equal(1, httpChatCalls);
+            Assert.Equal(1, res.Report.ApiUsage.TotalRequests);
+            Assert.Equal(3, res.Chapters.Count);
+            Assert.Contains("## Chương 1: Kỳ ngộ trên tàu", res.FinalNovelMarkdown);
+            Assert.Contains("## Chương 2: Tới thành phố Lâm Hải", res.FinalNovelMarkdown);
+            Assert.Contains("## Chương 3: Biệt thự của dì nhỏ", res.FinalNovelMarkdown);
+
+            // Cả 3 chương đều được tách lưu riêng lẻ vào Cache trên đĩa ở trạng thái Completed
+            var (parsedSources, _) = SourceCleanerAndParser.ParseAndMergeChapters(raw3Chapters);
+            var ws = new ChapterWorkspaceStore(opts.ChapterCacheDirectory);
+            foreach (var src in parsedSources)
+            {
+                Assert.Equal(ChapterTranslationStatus.Completed, ws.InspectChapterState(src, opts.Series).Status);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task GeminiPerDayExhaustion_AutomaticallyCascadesToSiblingModelBucketOnSameApiKeys()
+    {
+        var calledModels = new List<(string Model, string Key)>();
+
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            string url = req.RequestUri!.ToString();
+            string key = req.Headers.Authorization?.Parameter ?? string.Empty;
+
+            if (req.Method == HttpMethod.Get && url.EndsWith("/models", StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""
+                        {
+                          "data": [
+                            {"id": "models/gemini-3.8-flash"},
+                            {"id": "models/gemini-3.5-flash-lite"},
+                            {"id": "models/gemma-4-31b-it"}
+                          ]
+                        }
+                        """)
+                };
+            }
+
+            string body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            using var doc = JsonDocument.Parse(body);
+            string model = doc.RootElement.GetProperty("model").GetString()!;
+            calledModels.Add((model, key));
+
+            if (model == "gemini-3.8-flash")
+            {
+                // Giả lập cả 2 Key đều chạm trần RPD ngày (PerDay) trên gemini-3.8-flash
+                return new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                {
+                    Content = new StringContent("""
+                        {"error":{"code":429,"message":"Quota exceeded for metric: GenerateRequestsPerDayPerProjectPerModel-FreeTier"}}
+                        """)
+                };
+            }
+
+            // Bể RPD độc lập của gemini-3.5-flash-lite trên CHÍNH CÁC KEY ĐÓ vẫn còn nguyên và dịch thành công!
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                    {
+                      "choices":[{"message":{"content":"@TITLE: Chương 5: Mở bể phụ\nDiệp Phàm bước vào đại sảnh Lâm Hải."}}],
+                      "usage":{"prompt_tokens":900,"completion_tokens":40}
+                    }
+                    """)
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new MultiProviderPoolClient(http);
+        var opts = new TranslationOptions
+        {
+            AutoCascadeSiblingModelsOnSameKey = true,
+            ProviderPool =
+            [
+                new ProviderEndpointSlot
+                {
+                    Provider = AiProviderKind.GoogleGeminiFree,
+                    DisplayName = "Gemini Free",
+                    Enabled = true,
+                    BaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+                    Model = "gemini-3.8-flash",
+                    ApiKeys = ["gem_acc_1", "gem_acc_2"],
+                    PacingDelayMs = 0
+                }
+            ]
+        };
+
+        var (payload, usage) = await client.TranslateChunkAsync(
+            "SYS",
+            new ChapterChunk { ChapterNumber = 5, ChunkIndex = 1, TotalChunks = 1, SourceText = "叶凡走进大厅。" },
+            opts);
+
+        Assert.Equal(0, usage.ProviderFailovers); // Không hề rơi sang nguồn rác khác!
+        Assert.Contains("gemini-3.5-flash-lite", usage.LastActiveProviderSummary);
+        Assert.Single(payload.Paragraphs);
+        Assert.Contains(calledModels, x => x.Model == "gemini-3.8-flash" && x.Key == "gem_acc_1");
+        Assert.Contains(calledModels, x => x.Model == "gemini-3.8-flash" && x.Key == "gem_acc_2");
+        Assert.Contains(calledModels, x => x.Model == "gemini-3.5-flash-lite");
+    }
+
+    [Fact]
+    public void ChapterSelectionParser_ParsesHashListAndRangesAccurately()
+    {
+        var parsed = ChapterSelectionParser.ParseChapterSpec("#4, #8, #9-#15, #50");
+        Assert.Equal([4, 8, 9, 10, 11, 12, 13, 14, 15, 50], parsed.ToArray());
+
+        var flexible = ChapterSelectionParser.ParseChapterSpec("2; #5 - #7, chương 12");
+        Assert.Equal([2, 5, 6, 7, 12], flexible.ToArray());
+    }
+
+    [Fact]
+    public async Task RetranslateWithTargetChaptersSpec_ReplacesOldChaptersInPlace_MaintainsContinuity_AndRemovesAllChineseAndEllipses()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "LkhkRetranslateSpec_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            // Cố tình trỏ tới đường dẫn file Style DNA CHƯA TỒN TẠI để kiểm tra tự tạo & tự phân tích trên đúng 1 file duy nhất
+            string dnaDir = Path.Combine(tempDir, "dna_only_one_file");
+            string dnaPath = Path.Combine(dnaDir, "style_truyen.md");
+
+            string raw4Chapters = """
+                ## 第 1 章 初遇
+                夏繁星走進房間。
+                ## 第 2 章 契約
+                他拿出一紙契約。
+                ## 第 3 章 交鋒
+                兩人目光交匯。
+                ## 第 4 章 晨光
+                次日清晨陽光灑落。
+                """;
+
+            bool isRetranslateRound = false;
+            ChapterChunk? capturedRetranslatedCh2 = null;
+
+            var stubClient = new DelegateStubClient(chunk =>
+            {
+                if (isRetranslateRound && chunk.ChapterNumber == 2)
+                    capturedRetranslatedCh2 = chunk;
+
+                string tagVersion = isRetranslateRound ? "BẢN DỊCH MỚI ĐÃ GHI ĐÈ" : "Bản dịch cũ";
+                return new ChunkTranslationPayload
+                {
+                    // Cố tình gài dấu "..." và chữ Hán "夏繁星" để kiểm tra bộ khóa sạch 100% Tiếng Việt & 0 dấu "..."
+                    ChapterTitleVi = $"Chương {chunk.ChapterNumber}: Tiêu đề {tagVersion}...",
+                    Paragraphs =
+                    [
+                        $"Một lúc sau, Hạ Phồn Tinh (夏繁星) bước tới trong {tagVersion}…",
+                        "Không lâu sau đó, câu chuyện tiếp diễn mượt mà."
+                    ],
+                    StyleNotes = chunk.ChapterNumber == 1
+                        ? ["Ngôn tình tổng tài hiện đại, xưng anh - cô, nhịp đọc TTS dứt khoát và giàu cảm xúc."]
+                        : [],
+                    TrendingAdditions = chunk.ChapterNumber == 1
+                        ? ["Ngôn tình cà khịa | Nghe thì vô lý nhưng lại rất thuyết phục."]
+                        : [],
+                    HighlightQuotes =
+                    [
+                        new HighlightQuote
+                        {
+                            Speaker = "Hạ Phồn Tinh",
+                            QuoteVi = "Đừng dùng mỹ nam kế để thử thách giới hạn của tôi như thế chứ...",
+                            Category = "Ngôn tình Trending",
+                            Score = 9
+                        }
+                    ],
+                    NewEntities =
+                    [
+                        // Cố tình kiểm tra trường hợp AI viết gộp vai trò vào cột tên -> phải tách sạch chỉ giữ "Hạ Phồn Tinh"!
+                        new DetectedEntity { Cn = "夏繁星", Vi = "Hạ Phồn Tinh (Nữ chính, xưng tôi - anh)", Note = "" }
+                    ]
+                };
+            });
+
+            var pipeline = new NovelTranslationPipeline(stubClient);
+
+            // Lượt 1: Dịch toàn bộ 4 chương (Gộp 1 chương/req để kiểm tra từng chương rõ ràng)
+            var opts1 = new TranslationOptions
+            {
+                DnaFilePath = dnaPath,
+                OutputDirectory = tempDir,
+                ChapterCacheDirectory = Path.Combine(tempDir, "chapters_cache"),
+                ChaptersPerRequest = 1
+            };
+
+            var res1 = await pipeline.ExecuteDetailedAsync(raw4Chapters, "bo_ngon_tinh", opts1);
+            Assert.Equal(4, res1.Chapters.Count);
+
+            // Kiểm tra thư mục DNA: CHỈ ĐƯỢC CÓ DUY NHẤT 1 FILE style_truyen.md (không sinh thêm file phụ nào khác!)
+            var dnaFiles = Directory.GetFiles(dnaDir, "*", SearchOption.AllDirectories);
+            Assert.Single(dnaFiles);
+            string updatedDnaText = await File.ReadAllTextAsync(dnaPath, Encoding.UTF8);
+            Assert.Contains("Ngôn tình tổng tài hiện đại", updatedDnaText);
+            Assert.Contains("Đừng dùng mỹ nam kế để thử thách giới hạn của tôi như thế chứ.", updatedDnaText);
+
+            // Lượt 2: Bấm "🔁 Dịch lại" với biểu thức "#2, #4" -> Phải xóa vị trí cũ của Ch.2 & Ch.4, thay bằng bản mới, giữ nguyên Ch.1 & Ch.3 và nối mạch hai đầu!
+            isRetranslateRound = true;
+            var optsRetranslate = new TranslationOptions
+            {
+                DnaFilePath = dnaPath,
+                OutputDirectory = tempDir,
+                ChapterCacheDirectory = Path.Combine(tempDir, "chapters_cache"),
+                ChaptersPerRequest = 1,
+                TargetChaptersSpec = "#2, #4",
+                ForceRetranslateTargetedChapters = true
+            };
+
+            var res2 = await pipeline.ExecuteDetailedAsync(raw4Chapters, "bo_ngon_tinh", optsRetranslate);
+
+            Assert.Equal(4, res2.Chapters.Count);
+            Assert.Contains("Bản dịch cũ", res2.Chapters[0].ChapterTitleVi); // Ch.1 giữ nguyên
+            Assert.Contains("BẢN DỊCH MỚI ĐÃ GHI ĐÈ", res2.Chapters[1].ChapterTitleVi); // Ch.2 đã xóa cũ & ghi đè mới đúng vị trí #2
+            Assert.Contains("Bản dịch cũ", res2.Chapters[2].ChapterTitleVi); // Ch.3 giữ nguyên
+            Assert.Contains("BẢN DỊCH MỚI ĐÃ GHI ĐÈ", res2.Chapters[3].ChapterTitleVi); // Ch.4 đã xóa cũ & ghi đè mới đúng vị trí #4
+
+            // Kiểm tra Chương 2 khi dịch lại đã nhận đủ cầu nối liền mạch từ Chương 1 (trước) VÀ Chương 3 (sau)!
+            Assert.NotNull(capturedRetranslatedCh2);
+            Assert.Contains("Chương 1", capturedRetranslatedCh2!.PreviousTranslatedTail);
+            Assert.Contains("Chương 3", capturedRetranslatedCh2!.NextChapterAnchorHead);
+
+            // Kiểm tra bản dịch xuất ra 100% Tiếng Việt (0 chữ Hán), 0 dấu "..." / "…" và QA sạch bóng lỗi!
+            Assert.True(res2.Report.IsCleanForPublish, string.Join(" | ", res2.Report.Issues.Select(i => i.Message)));
+            Assert.False(NovelTextNormalizer.ContainsResidualChinese(res2.FinalNovelMarkdown));
+            Assert.DoesNotContain("...", res2.FinalNovelMarkdown);
+            Assert.DoesNotContain("…", res2.FinalNovelMarkdown);
         }
         finally
         {
